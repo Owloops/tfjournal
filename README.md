@@ -8,7 +8,7 @@ Record Terraform runs with git context, timing, and resource events.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
 [![Latest Release](https://img.shields.io/github/v/release/Owloops/tfjournal)](https://github.com/Owloops/tfjournal/releases/latest)
-[![Go Report Card](https://goreportcard.com/badge/github.com/Owloops/tfjournal)](https://goreportcard.com/report/github.com/Owloops/tfjournal)
+[![Go Reference](https://pkg.go.dev/badge/github.com/Owloops/tfjournal.svg)](https://pkg.go.dev/github.com/Owloops/tfjournal)
 [![CI/CD](https://github.com/Owloops/tfjournal/actions/workflows/release.yml/badge.svg)](https://github.com/Owloops/tfjournal/actions/workflows/release.yml)
 
 <img src="assets/demo.gif" alt="tfjournal demo" width="800"/>
