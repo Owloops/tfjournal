@@ -67,10 +67,11 @@ func pill(style ui.Style) ui.Style {
 	return ui.NewStyle(ui.ColorBlack, style.Fg)
 }
 
-// label returns markup that paints name in bold muted grey, for key/value text blocks.
-// The accent colour is avoided here because some palettes render it too dark next to the values.
+// label returns the plain default-coloured label for a key/value text block. It
+// deliberately uses no markup: the terminal's default text colour is the one
+// colour guaranteed to be readable on any palette.
 func label(name string) string {
-	return "[" + name + ":](fg:" + strconv.Itoa(int(_colorMuted)) + ",mod:bold)"
+	return name + ":"
 }
 
 func statusStyle(p palette, s run.Status) ui.Style {
