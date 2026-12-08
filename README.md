@@ -367,12 +367,3 @@ Contributions are welcome. The TUI runs on [termui](https://github.com/gizak/ter
 <sub>Built with&nbsp;<sub><img src="https://api.iconify.design/ph/heart-fill.svg?color=%233B82F6" width="14" height="14" alt="love"></sub>&nbsp;by <a href="https://owloops.com">Owloops</a></sub>
 
 </div>
-
-## License
-
-[MIT](LICENSE)
-
----
-
-> [!NOTE]
-> This project was built with assistance from LLMs. Human review and guidance provided where needed.
