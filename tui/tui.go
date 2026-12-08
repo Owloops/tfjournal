@@ -75,12 +75,12 @@ type App struct {
 	tabsBar      *uw.Bar
 	searchWidget *uw.SearchBox
 	runsFrame    *uw.Framed
-	runsList     *widgets.List
+	runsList     *uw.RowList
 	content      *uw.Framed
 	detailsView  *widgets.Paragraph
 	eventsTable  *widgets.Table
 	ganttChart   *GanttChart
-	outputView   *widgets.List
+	outputView   *uw.RowList
 
 	mu        sync.Mutex
 	isLoading bool
@@ -189,8 +189,7 @@ func (a *App) initWidgets() {
 
 	a.searchWidget = uw.NewSearchBox()
 
-	a.runsList = widgets.NewList()
-	a.runsList.WrapText = false
+	a.runsList = uw.NewRowList()
 	a.runsList.TextStyle = p.text
 	a.runsList.SelectedRowStyle = p.selected
 	a.runsFrame = uw.NewFramed(a.runsList, &a.runsList.Block)
@@ -208,8 +207,7 @@ func (a *App) initWidgets() {
 	a.ganttChart.LabelStyle = p.text
 	a.ganttChart.HeaderStyle = p.strong
 
-	a.outputView = widgets.NewList()
-	a.outputView.WrapText = false
+	a.outputView = uw.NewRowList()
 	a.outputView.TextStyle = p.text
 	a.outputView.SelectedRowStyle = p.selected
 

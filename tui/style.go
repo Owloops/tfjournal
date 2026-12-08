@@ -14,9 +14,9 @@ const (
 	_gradientSteps = 48
 	_rgbColorBits  = 64
 
-	_colorMuted       ui.Color = 245
-	_colorFaint       ui.Color = 240
-	_colorSelectionBg ui.Color = 237
+	_colorMuted       ui.Color = 246
+	_colorFaint       ui.Color = 244
+	_colorSelectionBg ui.Color = 24
 	_colorSelectionFg ui.Color = 255
 	_colorBrand       ui.Color = 39
 )
