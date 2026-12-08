@@ -23,6 +23,7 @@ const (
 	_footerTextS3  = "tfjournal · j/k:nav s:sync d/e/t/o:views /:search ?:help"
 	_searchPrefix  = "/"
 	_noRunsMessage = "No runs found. Use 'tfjournal -- terraform apply' to record runs."
+	_noRunSelected = "No run selected"
 )
 
 type viewMode int
@@ -179,7 +180,7 @@ func (a *App) initWidgets() {
 	a.eventsTable.TitleStyle.Fg = ui.ColorWhite
 	a.eventsTable.TextStyle = ui.NewStyle(ui.ColorWhite)
 	a.eventsTable.RowSeparator = false
-	a.eventsTable.Rows = [][]string{{"No run selected"}}
+	a.eventsTable.Rows = [][]string{{_noRunSelected}}
 
 	a.ganttChart = NewGanttChart()
 	a.ganttChart.BorderStyle.Fg = ui.ColorBlue
@@ -455,9 +456,9 @@ func (a *App) updateDetailsWithOutput(loadOutput bool) {
 	a.mu.Unlock()
 
 	if len(runs) == 0 || idx >= len(runs) {
-		a.detailsView.Text = "No run selected"
-		a.eventsTable.Rows = [][]string{{"No run selected"}}
-		a.outputView.Rows = []string{"No run selected"}
+		a.detailsView.Text = _noRunSelected
+		a.eventsTable.Rows = [][]string{{_noRunSelected}}
+		a.outputView.Rows = []string{_noRunSelected}
 		return
 	}
 
