@@ -1,69 +1,73 @@
-# VHS Demo for tfjournal
+# VHS demo for tfjournal. https://github.com/charmbracelet/vhs
+#
+# Record with:  ./assets/demo.sh
+# The script builds a binary, fakes terraform, git and the run history in a
+# throwaway directory, and runs vhs with that environment, so the recording
+# never shows real infrastructure or touches ~/.local/share/tfjournal.
 
-# https://github.com/charmbracelet/vhs
-
-Output demo.gif
+Output assets/demo.gif
 Set FontSize 16
 Set Width 1280
 Set Height 720
 Set Theme "Catppuccin Mocha"
+Set TypingSpeed 35ms
 
-# Start with a clean terminal
-Type "# tfjournal - Record Terraform runs with git context"
+Type "# Wrap any terraform command to record the run"
 Sleep 1s
 Enter
-Sleep 500ms
-
-# Launch tfjournal TUI
-Type "./tfjournal"
-Sleep 500ms
+Type "cd /tmp/acme-infra/prod/app/api"
+Sleep 300ms
 Enter
-Sleep 3s
-
-# Navigate through runs
-Down
-Sleep 400ms
-
-# Select a run to view details
+Type "tfjournal -- terraform apply"
+Sleep 500ms
 Enter
 Sleep 2s
 
-# Show Events tab
+Type "# Browse the history"
+Sleep 700ms
+Enter
+Type "tfjournal"
+Sleep 500ms
+Enter
+Sleep 2s
+
+# Open the run that was just recorded
+Enter
+Sleep 1s
+
+# Switch between views
 Type "e"
-Sleep 2s
-
-# Show Timeline tab
+Sleep 1.5s
 Type "t"
-Sleep 2s
-
-# Show Output tab
+Sleep 1.5s
 Type "o"
-Sleep 2s
+Sleep 1s
 
-# Scroll through output
+# Scroll the captured output
 Down
 Sleep 300ms
 Down
 Sleep 300ms
 Down
-Sleep 300ms
+Sleep 600ms
 
-# Go back to list
+# Back to the list, then filter
 Escape
-Sleep 1s
-
-# Show filtering with /
-Type "/"
 Sleep 500ms
+Type "/"
+Sleep 300ms
 Type "failed"
-Sleep 1s
+Sleep 1.5s
+Escape
+Sleep 500ms
+
+Type "q"
+Sleep 500ms
+
+Type "# Or list runs from the command line"
+Sleep 700ms
+Enter
+Type "tfjournal list --status failed"
+Sleep 500ms
 Enter
 Sleep 2s
-
-# Clear filter
-Escape
-Sleep 1s
-
-# Exit
-Type "q"
-Sleep 1s

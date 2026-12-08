@@ -2,6 +2,7 @@ package tui
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
 
@@ -10,20 +11,19 @@ import (
 
 	"github.com/Owloops/tfjournal/run"
 	"github.com/Owloops/tfjournal/storage"
+	uw "github.com/Owloops/tfjournal/widgets"
 )
 
 const (
-	_runsTitle     = "Runs"
-	_summaryTitle  = "Summary"
-	_detailsTitle  = "Details"
-	_timelineTitle = "Timeline"
-	_eventsTitle   = "Events"
-	_outputTitle   = "Output"
-	_footerText    = "tfjournal · j/k:nav d/e/t/o:views /:search ?:help"
-	_footerTextS3  = "tfjournal · j/k:nav s:sync d/e/t/o:views /:search ?:help"
-	_searchPrefix  = "/"
-	_noRunsMessage = "No runs found. Use 'tfjournal -- terraform apply' to record runs."
-	_noRunSelected = "No run selected"
+	_runsHeading    = "Runs"
+	_searchHeading  = "Search"
+	_noRunSelected  = "No run selected"
+	_searchIdleText = "/ to search"
+	_noRunsMessage  = "No runs found. Use 'tfjournal -- terraform apply' to record runs."
+	_brand          = " tfjournal "
+	_headerGap      = "  "
+	_noFilters      = "no filters"
+	_helpHint       = "?:help"
 )
 
 type viewMode int
@@ -42,10 +42,23 @@ const (
 	focusContent
 )
 
+var _tabs = []struct {
+	mode  viewMode
+	key   string
+	label string
+}{
+	{viewModeDetails, "d", "Details"},
+	{viewModeEvents, "e", "Events"},
+	{viewModeTimeline, "t", "Timeline"},
+	{viewModeOutput, "o", "Output"},
+}
+
 type App struct {
 	store        storage.Store
 	hybrid       *storage.HybridStore
 	listOpts     storage.ListOptions
+	version      string
+	pal          palette
 	runs         []*run.Run
 	filteredRuns []*run.Run
 	selectedIdx  int
@@ -53,26 +66,30 @@ type App struct {
 	searchQuery  string
 	showHelp     bool
 	focus        focusPanel
-	version      string
-
-	grid          *ui.Grid
-	runsList      *widgets.List
-	detailsView   *widgets.Paragraph
-	eventsTable   *widgets.Table
-	ganttChart    *GanttChart
-	outputView    *widgets.List
-	footerWidget  *widgets.Paragraph
-	searchWidget  *widgets.Paragraph
-	filtersWidget *widgets.Paragraph
-	tabsWidget    *widgets.Paragraph
-
 	viewMode     viewMode
-	outputLines  []string
 	outputScroll int
-	termWidth    int
-	termHeight   int
+
+	screen       *screen
+	header       *uw.Bar
+	keybar       *uw.Bar
+	tabsBar      *uw.Bar
+	searchWidget *uw.SearchBox
+	runsFrame    *uw.Framed
+	runsList     *uw.RowList
+	content      *uw.Framed
+	detailsView  *widgets.Paragraph
+	eventsTable  *widgets.Table
+	ganttChart   *GanttChart
+	outputView   *uw.RowList
 
 	mu        sync.Mutex
+	isLoading bool
+	isOffline bool
+}
+
+type snapshot struct {
+	runs      []*run.Run
+	selected  *run.Run
 	isLoading bool
 	isOffline bool
 }
@@ -82,10 +99,10 @@ func New(store storage.Store, opts storage.ListOptions, version string) *App {
 		store:       store,
 		listOpts:    opts,
 		selectedIdx: 0,
-		searchMode:  false,
 		showHelp:    true,
 		viewMode:    viewModeDetails,
 		version:     version,
+		pal:         newPalette(),
 	}
 	if h, ok := store.(*storage.HybridStore); ok {
 		a.hybrid = h
@@ -103,15 +120,16 @@ func (a *App) Run() error {
 		return err
 	}
 
-	a.termWidth, a.termHeight = ui.TerminalDimensions()
 	a.initWidgets()
-	a.setupGrid()
-	a.updateRunsList()
-	a.updateDetails()
-
-	ui.Render(a.grid)
-
+	a.screen = newScreen(a)
+	a.termSize()
+	a.refresh()
 	return a.eventLoop()
+}
+
+func (a *App) termSize() {
+	width, height := ui.TerminalDimensions()
+	a.screen.SetRect(0, 0, width, height)
 }
 
 func (a *App) loadRuns() error {
@@ -157,292 +175,353 @@ func (a *App) fetchS3Runs() {
 	}
 	a.mu.Unlock()
 
-	a.updateRunsList()
-	a.updateDetails()
-	ui.Render(a.grid)
+	a.clampSelection()
+	a.render()
 }
 
 func (a *App) initWidgets() {
-	a.runsList = widgets.NewList()
-	a.runsList.Title = _runsTitle
-	a.runsList.BorderStyle.Fg = ui.ColorCyan
-	a.runsList.TitleStyle.Fg = ui.ColorWhite
-	a.runsList.TitleStyle.Modifier = ui.ModifierBold
-	a.runsList.SelectedRowStyle = ui.NewStyle(ui.ColorBlack, ui.ColorCyan, ui.ModifierBold)
-	a.runsList.WrapText = false
+	p := a.pal
+
+	a.header = uw.NewBar()
+	a.keybar = uw.NewBar()
+	a.tabsBar = uw.NewBar()
+
+	a.searchWidget = uw.NewSearchBox()
+
+	a.runsList = uw.NewRowList()
+	a.runsList.TextStyle = p.text
+	a.runsList.SelectedRowStyle = p.selected
+	a.runsFrame = uw.NewFramed(a.runsList, &a.runsList.Block)
 
 	a.detailsView = widgets.NewParagraph()
-	a.detailsView.BorderStyle.Fg = ui.ColorBlue
-	a.detailsView.TitleStyle.Fg = ui.ColorWhite
+	a.detailsView.TextStyle = p.text
 
 	a.eventsTable = widgets.NewTable()
-	a.eventsTable.BorderStyle.Fg = ui.ColorBlue
-	a.eventsTable.TitleStyle.Fg = ui.ColorWhite
-	a.eventsTable.TextStyle = ui.NewStyle(ui.ColorWhite)
+	a.eventsTable.TextStyle = p.text
 	a.eventsTable.RowSeparator = false
-	a.eventsTable.Rows = [][]string{{_noRunSelected}}
 
 	a.ganttChart = NewGanttChart()
-	a.ganttChart.BorderStyle.Fg = ui.ColorBlue
-	a.ganttChart.TitleStyle.Fg = ui.ColorWhite
+	a.ganttChart.BarColor = _colorBrand
+	a.ganttChart.PendingColor = ui.ColorYellow
+	a.ganttChart.LabelStyle = p.text
+	a.ganttChart.HeaderStyle = p.strong
 
-	a.outputView = widgets.NewList()
-	a.outputView.BorderStyle.Fg = ui.ColorBlue
-	a.outputView.TitleStyle.Fg = ui.ColorWhite
-	a.outputView.WrapText = false
+	a.outputView = uw.NewRowList()
+	a.outputView.TextStyle = p.text
+	a.outputView.SelectedRowStyle = p.selected
 
-	a.searchWidget = widgets.NewParagraph()
-	a.searchWidget.Border = true
-	a.searchWidget.BorderStyle.Fg = ui.ColorCyan
-	a.searchWidget.Text = "/ to search..."
-	a.searchWidget.TextStyle.Fg = ui.ColorWhite
-
-	a.filtersWidget = widgets.NewParagraph()
-	a.filtersWidget.Border = true
-	a.filtersWidget.BorderStyle.Fg = ui.ColorWhite
-	a.filtersWidget.TextStyle.Fg = ui.ColorWhite
-	a.updateFiltersText()
-
-	a.tabsWidget = widgets.NewParagraph()
-	a.tabsWidget.Border = true
-	a.tabsWidget.BorderStyle.Fg = ui.ColorCyan
-	a.tabsWidget.TextStyle.Fg = ui.ColorWhite
-	a.updateTabsText()
-
-	a.footerWidget = widgets.NewParagraph()
-	a.footerWidget.Border = true
-	a.footerWidget.BorderStyle.Fg = ui.ColorWhite
-	a.footerWidget.TextStyle.Fg = ui.ColorWhite
-	a.updateFooterText()
+	a.content = uw.NewFramed(a.detailsView, &a.detailsView.Block)
+	a.setContentBody()
 }
 
-func (a *App) setupGrid() {
-	a.grid = ui.NewGrid()
-	a.grid.SetRect(0, 0, a.termWidth, a.termHeight)
-
-	a.updateTabsText()
-	a.updateFiltersText()
-
-	var contentWidget ui.Drawable
+func (a *App) setContentBody() {
 	switch a.viewMode {
-	case viewModeDetails:
-		contentWidget = a.detailsView
 	case viewModeEvents:
-		contentWidget = a.eventsTable
+		a.content.Body, a.content.BodyBlock = a.eventsTable, &a.eventsTable.Block
 	case viewModeTimeline:
-		contentWidget = a.ganttChart
+		a.content.Body, a.content.BodyBlock = a.ganttChart, &a.ganttChart.Block
 	case viewModeOutput:
-		contentWidget = a.outputView
-	}
-
-	const widgetRows = 3
-	termH := float64(a.termHeight)
-
-	searchProp := float64(widgetRows) / termH
-	filtersProp := float64(widgetRows) / termH
-	tabsProp := float64(widgetRows) / termH
-	footerProp := float64(widgetRows) / termH
-
-	if a.showHelp {
-
-		mainProp := 1.0 - footerProp
-
-		leftSearchProp := searchProp / mainProp
-		leftFiltersProp := filtersProp / mainProp
-		leftRunsProp := 1.0 - leftSearchProp - leftFiltersProp
-
-		rightTabsProp := tabsProp / mainProp
-		rightContentProp := 1.0 - rightTabsProp
-
-		a.grid.Set(
-			ui.NewRow(mainProp,
-				ui.NewCol(0.3,
-					ui.NewRow(leftSearchProp, a.searchWidget),
-					ui.NewRow(leftFiltersProp, a.filtersWidget),
-					ui.NewRow(leftRunsProp, a.runsList),
-				),
-				ui.NewCol(0.7,
-					ui.NewRow(rightTabsProp, a.tabsWidget),
-					ui.NewRow(rightContentProp, contentWidget),
-				),
-			),
-			ui.NewRow(footerProp, ui.NewCol(1.0, a.footerWidget)),
-		)
-	} else {
-
-		runsProp := 1.0 - searchProp - filtersProp
-		contentProp := 1.0 - tabsProp
-
-		a.grid.Set(
-			ui.NewRow(1.0,
-				ui.NewCol(0.3,
-					ui.NewRow(searchProp, a.searchWidget),
-					ui.NewRow(filtersProp, a.filtersWidget),
-					ui.NewRow(runsProp, a.runsList),
-				),
-				ui.NewCol(0.7,
-					ui.NewRow(tabsProp, a.tabsWidget),
-					ui.NewRow(contentProp, contentWidget),
-				),
-			),
-		)
+		a.content.Body, a.content.BodyBlock = a.outputView, &a.outputView.Block
+	default:
+		a.content.Body, a.content.BodyBlock = a.detailsView, &a.detailsView.Block
 	}
 }
 
-func (a *App) updateTabsText() {
-	if a.tabsWidget == nil {
-		return
+func (a *App) snapshot() snapshot {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	s := snapshot{runs: a.filteredRuns, isLoading: a.isLoading, isOffline: a.isOffline}
+	if a.selectedIdx >= 0 && a.selectedIdx < len(a.filteredRuns) {
+		s.selected = a.filteredRuns[a.selectedIdx]
+	}
+	return s
+}
+
+func (a *App) render() {
+	a.prepare()
+	ui.Render(a.screen)
+}
+
+// prepare syncs widget chrome (frames, header, keybar, tabs) with the current state.
+func (a *App) prepare() {
+	p := a.pal
+	s := a.snapshot()
+	focusRuns := !a.searchMode && a.focus == focusRuns
+
+	a.header.Left, a.header.Right = a.headerSpans(s)
+	a.keybar.Left = a.keyHintSpans()
+	a.keybar.Right = []uw.Span{{Text: a.storageNote(), Style: p.muted}}
+	if version, _, _ := strings.Cut(a.version, " "); version != "" {
+		a.keybar.Right = append(a.keybar.Right, uw.Span{Text: _headerGap + version, Style: p.faint})
+	}
+	a.tabsBar.Left = a.tabSpans()
+	a.tabsBar.Right = a.syncSpans(s)
+
+	searchAside := ""
+	if a.searchMode && a.searchQuery != "" {
+		searchAside = fmt.Sprintf("%d of %d match", len(a.filteredRuns), len(a.runs))
+	}
+	a.searchWidget.Frame = a.frame(_searchHeading, searchAside, a.searchMode)
+	a.searchWidget.TextStyle = p.muted
+	a.searchWidget.Text = _searchIdleText
+	if a.searchMode {
+		a.searchWidget.TextStyle = p.strong
+		a.searchWidget.Text = "/" + a.searchQuery
 	}
 
-	tabs := []struct {
-		mode  viewMode
-		key   string
-		label string
-	}{
-		{viewModeDetails, "d", "Details"},
-		{viewModeEvents, "e", "Events"},
-		{viewModeTimeline, "t", "Timeline"},
-		{viewModeOutput, "o", "Output"},
+	runsAside := strconv.Itoa(len(s.runs))
+	if len(s.runs) != len(a.runs) {
+		runsAside = fmt.Sprintf("%d/%d", len(s.runs), len(a.runs))
+	}
+	a.runsFrame.Frame = a.frame(_runsHeading, runsAside, focusRuns)
+
+	a.content.Frame = a.frame(tabLabel(a.viewMode), a.contentAside(s), a.focus == focusContent)
+	a.runsList.SelectedRow = a.selectedIdx
+}
+
+func (a *App) headerSpans(s snapshot) (left, right []uw.Span) {
+	p := a.pal
+	gap := uw.Span{Text: _headerGap, Style: p.text}
+
+	left = []uw.Span{{Text: _brand, Style: p.accentBar}, gap}
+	switch {
+	case s.selected == nil && len(a.runs) == 0:
+		left = append(left, uw.Span{Text: "no runs recorded", Style: p.muted})
+	case s.selected == nil:
+		left = append(left, uw.Span{Text: _noRunSelected, Style: p.muted})
+	default:
+		r := s.selected
+		status := statusStyle(p, r.Status)
+		left = append(left,
+			uw.Span{Text: truncate(r.Workspace, 28), Style: p.strong},
+			gap,
+			uw.Span{Text: statusPill(r.Status), Style: pill(status)},
+			gap,
+			uw.Span{Text: r.Timestamp.Format("01-02 15:04"), Style: p.faint},
+		)
 	}
 
-	var parts []string
-	for _, tab := range tabs {
-		if a.viewMode == tab.mode {
-			parts = append(parts, fmt.Sprintf("[▶ %s:%s](fg:cyan)", tab.key, tab.label))
-		} else {
-			parts = append(parts, fmt.Sprintf("  %s:%s", tab.key, tab.label))
+	ok, failed, running := 0, 0, 0
+	for _, r := range s.runs {
+		switch r.Status {
+		case run.StatusSuccess:
+			ok++
+		case run.StatusFailed:
+			failed++
+		case run.StatusRunning:
+			running++
 		}
 	}
-
-	a.tabsWidget.Text = strings.Join(parts, " │ ")
+	right = []uw.Span{
+		{Text: "✓ ", Style: p.good}, {Text: strconv.Itoa(ok), Style: p.text},
+		{Text: "  ✗ ", Style: p.bad}, {Text: strconv.Itoa(failed), Style: p.text},
+	}
+	if running > 0 {
+		right = append(right, uw.Span{Text: "  ● ", Style: p.warn}, uw.Span{Text: strconv.Itoa(running), Style: p.text})
+	}
+	if filters := a.filtersText(); filters != _noFilters {
+		right = append(right, gap, uw.Span{Text: filters, Style: p.muted})
+	}
+	return left, right
 }
 
-func (a *App) updateFooterText() {
-	if a.footerWidget == nil {
-		return
+func statusPill(s run.Status) string {
+	switch s {
+	case run.StatusSuccess:
+		return " success "
+	case run.StatusFailed:
+		return " failed "
+	case run.StatusRunning:
+		return " running "
+	case run.StatusCanceled:
+		return " canceled "
+	default:
+		return " " + string(s) + " "
+	}
+}
+
+func (a *App) tabSpans() []uw.Span {
+	p := a.pal
+	spans := make([]uw.Span, 0, len(_tabs)*2)
+	for _, tab := range _tabs {
+		keyStyle, labelStyle := p.muted, p.muted
+		if tab.mode == a.viewMode {
+			keyStyle, labelStyle = p.accent, p.strong
+		}
+		spans = append(spans,
+			uw.Span{Text: tab.key + ":", Style: keyStyle},
+			uw.Span{Text: tab.label + _headerGap, Style: labelStyle},
+		)
+	}
+	return spans
+}
+
+func tabLabel(mode viewMode) string {
+	for _, tab := range _tabs {
+		if tab.mode == mode {
+			return tab.label
+		}
+	}
+	return ""
+}
+
+func (a *App) syncSpans(s snapshot) []uw.Span {
+	p := a.pal
+	switch {
+	case a.hybrid == nil:
+		return nil
+	case s.isLoading:
+		return []uw.Span{{Text: "syncing…", Style: p.warn}}
+	case s.isOffline:
+		return []uw.Span{{Text: "offline", Style: p.bad}}
+	default:
+		return []uw.Span{{Text: "s:sync", Style: p.faint}}
+	}
+}
+
+func (a *App) contentAside(s snapshot) string {
+	if s.selected == nil {
+		return ""
+	}
+	switch a.viewMode {
+	case viewModeOutput:
+		if n := len(a.outputView.Rows); n > 0 {
+			return fmt.Sprintf("%d lines", n)
+		}
+	case viewModeEvents:
+		if n := len(s.selected.Resources); n > 0 {
+			return fmt.Sprintf("%d resources", n)
+		}
+	case viewModeTimeline:
+		if d := s.selected.Duration(); d > 0 {
+			return d.String()
+		}
+	}
+	return ""
+}
+
+type keyHint struct {
+	key  string
+	desc string
+}
+
+func (a *App) keyHintSpans() []uw.Span {
+	p := a.pal
+	if !a.showHelp {
+		return []uw.Span{{Text: "?", Style: p.accent}, {Text: " help", Style: p.muted}}
 	}
 
-	var text string
+	var hints []keyHint
+	switch {
+	case a.searchMode:
+		hints = []keyHint{{"type", "filter"}, {"esc", "close"}}
+	case a.focus == focusContent:
+		hints = []keyHint{{"↑↓", "scroll"}, {"pgup/pgdn", "page"}, {"esc", "back"}, {"d/e/t/o", "views"}}
+	default:
+		hints = []keyHint{{"↑↓", "navigate"}, {"enter", "open"}, {"/", "search"}, {"d/e/t/o", "views"}}
+		if a.hybrid != nil {
+			hints = append(hints, keyHint{"s", "sync"})
+		}
+	}
+	hints = append(hints, keyHint{"?", "help"}, keyHint{"q", "quit"})
+
+	spans := make([]uw.Span, 0, len(hints)*2)
+	for _, hint := range hints {
+		spans = append(spans,
+			uw.Span{Text: hint.key, Style: p.accent},
+			uw.Span{Text: " " + hint.desc + _headerGap, Style: p.muted},
+		)
+	}
+	return spans
+}
+
+func (a *App) storageNote() string {
 	if a.hybrid != nil {
-		text = _footerTextS3
-	} else {
-		text = _footerText
+		return "local + s3"
 	}
-
-	if a.version != "" {
-		text += fmt.Sprintf(" · [%s](fg:cyan)", a.version)
-	}
-
-	a.footerWidget.Text = text
+	return "local"
 }
 
-func (a *App) updateFiltersText() {
-	if a.filtersWidget == nil {
-		return
-	}
-
+func (a *App) filtersText() string {
+	opts := a.listOpts
 	var parts []string
 
-	if a.listOpts.Status != "" {
-		parts = append(parts, fmt.Sprintf("status:%s", a.listOpts.Status))
+	if opts.Status != "" {
+		parts = append(parts, "status:"+string(opts.Status))
 	}
-
-	if !a.listOpts.Since.IsZero() {
+	if !opts.Since.IsZero() {
 		parts = append(parts, "since:custom")
 	}
-
-	if a.listOpts.Program != "" {
-		parts = append(parts, fmt.Sprintf("program:%s", a.listOpts.Program))
+	if opts.Program != "" {
+		parts = append(parts, "program:"+opts.Program)
 	}
-
-	if a.listOpts.Branch != "" {
-		parts = append(parts, fmt.Sprintf("branch:%s", a.listOpts.Branch))
+	if opts.Branch != "" {
+		parts = append(parts, "branch:"+opts.Branch)
 	}
-
-	if a.listOpts.HasChanges {
+	if opts.HasChanges {
 		parts = append(parts, "has-changes")
 	}
-
-	if a.listOpts.Limit > 0 {
-		parts = append(parts, fmt.Sprintf("limit:%d", a.listOpts.Limit))
+	if opts.Limit > 0 {
+		parts = append(parts, fmt.Sprintf("limit:%d", opts.Limit))
 	}
 
 	if len(parts) == 0 {
-		a.filtersWidget.Text = "no filters"
-	} else {
-		a.filtersWidget.Text = strings.Join(parts, " │ ")
+		return _noFilters
 	}
+	return strings.Join(parts, " · ")
 }
 
 func (a *App) updateRunsList() {
-	a.mu.Lock()
-	runs := a.filteredRuns
-	totalRuns := len(a.runs)
-	isLoading := a.isLoading
-	isOffline := a.isOffline
-	a.mu.Unlock()
+	s := a.snapshot()
 
-	if len(runs) == 0 {
+	if len(s.runs) == 0 {
 		a.runsList.Rows = []string{_noRunsMessage}
-		a.runsList.Title = fmt.Sprintf("%s (0)", _runsTitle)
 		return
 	}
 
-	rows := make([]string, len(runs))
-	for i, r := range runs {
-		icon := "✓"
-		iconColor := "green"
-		switch r.Status {
-		case run.StatusFailed:
-			icon = "✗"
-			iconColor = "red"
-		case run.StatusRunning:
-			icon = "●"
-			iconColor = "yellow"
-		}
-
-		timestamp := r.Timestamp.Format("01-02 15:04")
-		changes := r.ChangeSummary()
-
-		syncIcon := ""
-		if a.hybrid != nil {
-			switch r.SyncStatus {
-			case run.SyncStatusLocal:
-				syncIcon = " [↑](fg:yellow)"
-			case run.SyncStatusRemote:
-				syncIcon = " [↓](fg:blue)"
-			case run.SyncStatusSynced:
-				syncIcon = " [✓](fg:cyan)"
-			}
-		}
-
-		rows[i] = fmt.Sprintf("[%s](fg:%s) %s %s %s%s",
-			icon, iconColor, timestamp, changes, truncate(r.Workspace, 16), syncIcon)
+	rows := make([]string, len(s.runs))
+	for i, r := range s.runs {
+		rows[i] = runRow(r, a.hybrid != nil)
 	}
-
 	a.runsList.Rows = rows
+}
 
-	var title string
-	if len(runs) == totalRuns {
-		title = fmt.Sprintf("%s (%d)", _runsTitle, len(runs))
-	} else {
-		title = fmt.Sprintf("%s (%d/%d)", _runsTitle, len(runs), totalRuns)
+func runRow(r *run.Run, synced bool) string {
+	icon, color := "✓", "green"
+	switch r.Status {
+	case run.StatusFailed:
+		icon, color = "✗", "red"
+	case run.StatusRunning:
+		icon, color = "●", "yellow"
 	}
-	if isLoading {
-		title += " syncing..."
-	}
-	if isOffline {
-		title += " [offline]"
-	}
-	a.runsList.Title = title
 
-	if a.selectedIdx >= len(runs) {
-		a.selectedIdx = len(runs) - 1
+	syncIcon := ""
+	if synced {
+		switch r.SyncStatus {
+		case run.SyncStatusLocal:
+			syncIcon = " [↑](fg:yellow)"
+		case run.SyncStatusRemote:
+			syncIcon = " [↓](fg:blue)"
+		case run.SyncStatusSynced:
+			syncIcon = " [✓](fg:cyan)"
+		}
+	}
+
+	return fmt.Sprintf("[%s](fg:%s) %s %s %s%s",
+		icon, color, r.Timestamp.Format("01-02 15:04"), r.ChangeSummary(), truncate(r.Workspace, 16), syncIcon)
+}
+
+func (a *App) clampSelection() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
+	if a.selectedIdx >= len(a.filteredRuns) {
+		a.selectedIdx = len(a.filteredRuns) - 1
 	}
 	if a.selectedIdx < 0 {
 		a.selectedIdx = 0
 	}
-	a.runsList.SelectedRow = a.selectedIdx
 }
 
 func (a *App) updateDetails() {
@@ -450,33 +529,23 @@ func (a *App) updateDetails() {
 }
 
 func (a *App) updateDetailsWithOutput(loadOutput bool) {
-	a.mu.Lock()
-	runs := a.filteredRuns
-	idx := a.selectedIdx
-	a.mu.Unlock()
+	s := a.snapshot()
 
-	if len(runs) == 0 || idx >= len(runs) {
+	if s.selected == nil {
 		a.detailsView.Text = _noRunSelected
 		a.eventsTable.Rows = [][]string{{_noRunSelected}}
 		a.outputView.Rows = []string{_noRunSelected}
 		return
 	}
 
-	r := runs[idx]
-	a.updateContentPaneWithOutput(r, loadOutput)
-}
-
-func (a *App) updateContentPaneWithOutput(r *run.Run, loadOutput bool) {
+	r := s.selected
 	switch a.viewMode {
 	case viewModeDetails:
 		a.updateDetailsPane(r)
-
 	case viewModeEvents:
 		a.updateEventsTable(r)
-
 	case viewModeTimeline:
 		a.ganttChart.SetData(r)
-
 	case viewModeOutput:
 		if loadOutput {
 			a.updateOutputPane(r)
@@ -485,24 +554,24 @@ func (a *App) updateContentPaneWithOutput(r *run.Run, loadOutput bool) {
 }
 
 func (a *App) updateDetailsPane(r *run.Run) {
-	details := fmt.Sprintf(`[Run:](fg:cyan)        %s
-[Workspace:](fg:cyan)  %s
-[Status:](fg:cyan)     %s
-[Started:](fg:cyan)    %s
-[Duration:](fg:cyan)   %s
-[Program:](fg:cyan)    %s
-[Command:](fg:cyan)    %s
-[User:](fg:cyan)       %s
-[Changes:](fg:cyan)    %s`,
-		r.ID,
-		r.Workspace,
-		formatStatus(r.Status),
-		r.Timestamp.Format("2006-01-02 15:04:05"),
-		r.Duration().String(),
-		r.Program,
-		strings.Join(r.Command, " "),
-		r.User,
-		r.ChangeSummary(),
+	details := fmt.Sprintf(`%s        %s
+%s  %s
+%s     %s
+%s    %s
+%s   %s
+%s    %s
+%s    %s
+%s       %s
+%s    %s`,
+		label("Run"), r.ID,
+		label("Workspace"), r.Workspace,
+		label("Status"), formatStatus(r.Status),
+		label("Started"), r.Timestamp.Format("2006-01-02 15:04:05"),
+		label("Duration"), r.Duration().String(),
+		label("Program"), r.Program,
+		label("Command"), strings.Join(r.Command, " "),
+		label("User"), r.User,
+		label("Changes"), r.ChangeSummary(),
 	)
 
 	if r.Git != nil {
@@ -510,13 +579,13 @@ func (a *App) updateDetailsPane(r *run.Run) {
 		if r.Git.Dirty {
 			gitLine += " [dirty]"
 		}
-		details += fmt.Sprintf("\n[Git:](fg:cyan)        %s", gitLine)
+		details += fmt.Sprintf("\n%s        %s", label("Git"), gitLine)
 	}
 
 	if r.CI != nil {
-		details += fmt.Sprintf("\n[CI:](fg:cyan)         %s", r.CI.Provider)
+		details += fmt.Sprintf("\n%s         %s", label("CI"), r.CI.Provider)
 		if r.CI.Workflow != "" {
-			details += fmt.Sprintf("\n[Workflow:](fg:cyan)   %s", r.CI.Workflow)
+			details += fmt.Sprintf("\n%s   %s", label("Workflow"), r.CI.Workflow)
 		}
 	}
 
@@ -549,39 +618,33 @@ func (a *App) updateOutputPane(r *run.Run) {
 		output, err := a.store.GetOutput(r.ID)
 
 		a.mu.Lock()
-		if a.selectedIdx < len(a.filteredRuns) && a.filteredRuns[a.selectedIdx].ID != r.ID {
-			a.mu.Unlock()
+		stale := a.selectedIdx >= len(a.filteredRuns) || a.filteredRuns[a.selectedIdx].ID != r.ID
+		a.mu.Unlock()
+		if stale {
 			return
 		}
-		a.mu.Unlock()
 
 		if err != nil {
 			a.outputView.Rows = []string{"No output available"}
 		} else if len(output) == 0 {
 			a.outputView.Rows = []string{"No output recorded for this run."}
 		} else {
-			lines := strings.Split(string(output), "\n")
-			a.outputLines = lines
-			a.outputView.Rows = lines
+			a.outputView.Rows = strings.Split(string(output), "\n")
 		}
 		a.outputView.SelectedRow = 0
 		a.outputScroll = 0
-		ui.Render(a.grid)
+		a.render()
 	}()
 }
 
 func (a *App) updateEventsTable(r *run.Run) {
 	if len(r.Resources) == 0 {
-		a.eventsTable.Rows = [][]string{
-			{"No resource events recorded"},
-		}
+		a.eventsTable.Rows = [][]string{{"No resource events recorded"}}
+		a.eventsTable.RowStyles = nil
 		return
 	}
 
-	rows := [][]string{
-		{"Action", "Resource", "Duration", "Status"},
-	}
-
+	rows := [][]string{{"Action", "Resource", "Duration", "Status"}}
 	for _, res := range r.Resources {
 		action := "+"
 		switch res.Action {
@@ -608,9 +671,7 @@ func (a *App) updateEventsTable(r *run.Run) {
 	}
 
 	a.eventsTable.Rows = rows
-	a.eventsTable.RowStyles = map[int]ui.Style{
-		0: ui.NewStyle(ui.ColorCyan, ui.ColorClear, ui.ModifierBold),
-	}
+	a.eventsTable.RowStyles = map[int]ui.Style{0: a.pal.strong}
 }
 
 func (a *App) eventLoop() error {
@@ -627,6 +688,8 @@ func (a *App) eventLoop() error {
 				if len(a.searchQuery) > 0 {
 					a.searchQuery = a.searchQuery[:len(a.searchQuery)-1]
 					a.applySearch()
+				} else {
+					a.render()
 				}
 			default:
 				if len(e.ID) == 1 {
@@ -641,8 +704,7 @@ func (a *App) eventLoop() error {
 			switch e.ID {
 			case "<Escape>":
 				a.focus = focusRuns
-				a.updateBorders()
-				ui.Render(a.grid)
+				a.render()
 			case "j", "<Down>":
 				a.scrollContent(1)
 			case "k", "<Up>":
@@ -665,6 +727,9 @@ func (a *App) eventLoop() error {
 				a.switchView(viewModeDetails)
 			case "o":
 				a.switchView(viewModeOutput)
+			case "?":
+				a.showHelp = !a.showHelp
+				a.render()
 			case "q", "<C-c>":
 				return nil
 			}
@@ -676,10 +741,8 @@ func (a *App) eventLoop() error {
 			return nil
 		case "<Resize>":
 			if payload, ok := e.Payload.(ui.Resize); ok {
-				a.termWidth = payload.Width
-				a.termHeight = payload.Height
-				a.setupGrid()
-				ui.Render(a.grid)
+				a.screen.SetRect(0, 0, payload.Width, payload.Height)
+				a.render()
 			}
 		case "j", "<Down>":
 			a.navigate(1)
@@ -687,20 +750,17 @@ func (a *App) eventLoop() error {
 			a.navigate(-1)
 		case "g":
 			a.selectedIdx = 0
-			a.runsList.SelectedRow = a.selectedIdx
 			a.updateDetails()
-			ui.Render(a.grid)
+			a.render()
 		case "G":
 			if len(a.filteredRuns) > 0 {
 				a.selectedIdx = len(a.filteredRuns) - 1
-				a.runsList.SelectedRow = a.selectedIdx
 				a.updateDetails()
-				ui.Render(a.grid)
+				a.render()
 			}
 		case "<Enter>":
 			a.focus = focusContent
-			a.updateBorders()
-			ui.Render(a.grid)
+			a.render()
 		case "e":
 			a.switchView(viewModeEvents)
 		case "t":
@@ -717,8 +777,7 @@ func (a *App) eventLoop() error {
 			a.enterSearch()
 		case "?":
 			a.showHelp = !a.showHelp
-			a.setupGrid()
-			ui.Render(a.grid)
+			a.render()
 		}
 	}
 }
@@ -726,33 +785,13 @@ func (a *App) eventLoop() error {
 func (a *App) enterSearch() {
 	a.searchMode = true
 	a.searchQuery = ""
-	a.searchWidget.Text = "type to filter..."
-	a.searchWidget.BorderStyle.Fg = ui.ColorGreen
-	ui.Render(a.grid)
+	a.render()
 }
 
 func (a *App) exitSearch() {
 	a.searchMode = false
 	a.searchQuery = ""
-	a.searchWidget.Text = "/ to search..."
-	a.searchWidget.BorderStyle.Fg = ui.ColorCyan
 	a.applySearch()
-}
-
-func (a *App) updateBorders() {
-	if a.focus == focusContent {
-		a.runsList.BorderStyle.Fg = ui.ColorWhite
-		a.detailsView.BorderStyle.Fg = ui.ColorCyan
-		a.eventsTable.BorderStyle.Fg = ui.ColorCyan
-		a.ganttChart.BorderStyle.Fg = ui.ColorCyan
-		a.outputView.BorderStyle.Fg = ui.ColorCyan
-	} else {
-		a.runsList.BorderStyle.Fg = ui.ColorCyan
-		a.detailsView.BorderStyle.Fg = ui.ColorBlue
-		a.eventsTable.BorderStyle.Fg = ui.ColorBlue
-		a.ganttChart.BorderStyle.Fg = ui.ColorBlue
-		a.outputView.BorderStyle.Fg = ui.ColorBlue
-	}
 }
 
 func (a *App) scrollContent(delta int) {
@@ -771,7 +810,7 @@ func (a *App) scrollContent(delta int) {
 	} else {
 		a.outputView.SelectedRow = a.outputScroll
 	}
-	ui.Render(a.grid)
+	a.render()
 }
 
 func (a *App) scrollContentPage(delta int) {
@@ -783,7 +822,7 @@ func (a *App) scrollContentPage(delta int) {
 	} else {
 		a.outputView.ScrollPageUp()
 	}
-	ui.Render(a.grid)
+	a.render()
 }
 
 func (a *App) scrollContentTop() {
@@ -791,7 +830,7 @@ func (a *App) scrollContentTop() {
 		return
 	}
 	a.outputView.ScrollTop()
-	ui.Render(a.grid)
+	a.render()
 }
 
 func (a *App) scrollContentBottom() {
@@ -799,7 +838,7 @@ func (a *App) scrollContentBottom() {
 		return
 	}
 	a.outputView.ScrollBottom()
-	ui.Render(a.grid)
+	a.render()
 }
 
 func (a *App) syncRuns() {
@@ -811,9 +850,7 @@ func (a *App) syncRuns() {
 	a.isLoading = true
 	a.mu.Unlock()
 
-	a.updateRunsList()
-	ui.Render(a.grid)
-
+	a.render()
 	go a.uploadAndRefresh()
 }
 
@@ -839,7 +876,7 @@ func (a *App) refreshSyncStatus() {
 	a.mu.Unlock()
 
 	a.updateRunsList()
-	ui.Render(a.grid)
+	a.render()
 }
 
 func (a *App) switchView(mode viewMode) {
@@ -847,9 +884,9 @@ func (a *App) switchView(mode viewMode) {
 		return
 	}
 	a.viewMode = mode
-	a.setupGrid()
+	a.setContentBody()
 	a.updateDetails()
-	ui.Render(a.grid)
+	a.render()
 }
 
 func (a *App) navigate(direction int) {
@@ -857,26 +894,12 @@ func (a *App) navigate(direction int) {
 		return
 	}
 
-	a.selectedIdx += direction
-	if a.selectedIdx < 0 {
-		a.selectedIdx = 0
-	}
-	if a.selectedIdx >= len(a.filteredRuns) {
-		a.selectedIdx = len(a.filteredRuns) - 1
-	}
-
-	a.runsList.SelectedRow = a.selectedIdx
+	a.selectedIdx = max(0, min(a.selectedIdx+direction, len(a.filteredRuns)-1))
 	a.updateDetailsWithOutput(a.viewMode == viewModeOutput)
-	ui.Render(a.grid)
+	a.render()
 }
 
 func (a *App) applySearch() {
-	if a.searchQuery == "" {
-		a.searchWidget.Text = "type to filter..."
-	} else {
-		a.searchWidget.Text = _searchPrefix + a.searchQuery
-	}
-
 	var selectedID string
 	if a.selectedIdx < len(a.filteredRuns) {
 		selectedID = a.filteredRuns[a.selectedIdx].ID
@@ -889,18 +912,23 @@ func (a *App) applySearch() {
 	}
 
 	a.selectedIdx = 0
-	if selectedID != "" {
-		for i, r := range a.filteredRuns {
-			if r.ID == selectedID {
-				a.selectedIdx = i
-				break
-			}
+	for i, r := range a.filteredRuns {
+		if r.ID == selectedID {
+			a.selectedIdx = i
+			break
 		}
 	}
 
 	a.updateRunsList()
 	a.updateDetails()
-	ui.Render(a.grid)
+	a.render()
+}
+
+func (a *App) refresh() {
+	a.clampSelection()
+	a.updateRunsList()
+	a.updateDetails()
+	a.render()
 }
 
 func formatStatus(s run.Status) string {
