@@ -5,8 +5,8 @@ import (
 	"strings"
 	"sync"
 
-	ui "github.com/gizak/termui/v3"
-	"github.com/gizak/termui/v3/widgets"
+	ui "github.com/Owloops/termui/v3"
+	"github.com/Owloops/termui/v3/widgets"
 
 	"github.com/Owloops/tfjournal/run"
 	"github.com/Owloops/tfjournal/storage"
