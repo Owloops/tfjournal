@@ -360,8 +360,6 @@ In the TUI:
 
 Contributions are welcome. The TUI runs on [termui](https://github.com/gizak/termui) and [tcell](https://github.com/gdamore/tcell), which the [Owloops fork](https://github.com/Owloops/termui) keeps on a maintained terminal layer.
 
-The demo above is recorded with [vhs](https://github.com/charmbracelet/vhs) from invented data. Run `./assets/demo.sh` to rebuild the binary, a fake `terraform`, a fake git repository and a fake run history in a temporary directory, then re-record `assets/demo.gif` without touching your own history.
-
 <br>
 
 <div align="center">
