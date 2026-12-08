@@ -12,16 +12,11 @@ import (
 )
 
 func newTestApp(runs ...*run.Run) *App {
-	a := New(nil, runListOptions(), "test")
+	a := New(nil, storage.ListOptions{Limit: 100}, "test")
 	a.initWidgets()
 	a.runs = runs
 	a.filteredRuns = runs
 	return a
-}
-
-func runListOptions() (o storage.ListOptions) {
-	o.Limit = 100
-	return o
 }
 
 func placedRects(a *App, rect image.Rectangle) map[string]image.Rectangle {
@@ -106,7 +101,8 @@ func TestHeaderSpans(t *testing.T) {
 	}
 
 	empty := newTestApp()
-	if got := spansText(empty.leftSpans()); !strings.Contains(got, "no runs recorded") {
+	left, _ = empty.headerSpans(empty.snapshot())
+	if got := spansText(left); !strings.Contains(got, "no runs recorded") {
 		t.Errorf("empty state = %q, want no runs recorded", got)
 	}
 }
@@ -117,9 +113,4 @@ func spansText(spans []uw.Span) string {
 		s.WriteString(sp.Text)
 	}
 	return s.String()
-}
-
-func (a *App) leftSpans() []uw.Span {
-	left, _ := a.headerSpans(a.snapshot())
-	return left
 }
