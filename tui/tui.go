@@ -252,8 +252,8 @@ func (a *App) prepare() {
 	a.header.Left, a.header.Right = a.headerSpans(s)
 	a.keybar.Left = a.keyHintSpans()
 	a.keybar.Right = []uw.Span{{Text: a.storageNote(), Style: p.muted}}
-	if a.version != "" {
-		a.keybar.Right = append(a.keybar.Right, uw.Span{Text: _headerGap + a.version, Style: p.faint})
+	if version, _, _ := strings.Cut(a.version, " "); version != "" {
+		a.keybar.Right = append(a.keybar.Right, uw.Span{Text: _headerGap + version, Style: p.faint})
 	}
 	a.tabsBar.Left = a.tabSpans()
 	a.tabsBar.Right = a.syncSpans(s)
