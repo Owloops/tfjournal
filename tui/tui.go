@@ -89,7 +89,6 @@ type App struct {
 
 type snapshot struct {
 	runs      []*run.Run
-	filtered  []*run.Run
 	selected  *run.Run
 	isLoading bool
 	isOffline bool
@@ -235,7 +234,6 @@ func (a *App) snapshot() snapshot {
 	s := snapshot{runs: a.filteredRuns, isLoading: a.isLoading, isOffline: a.isOffline}
 	if a.selectedIdx >= 0 && a.selectedIdx < len(a.filteredRuns) {
 		s.selected = a.filteredRuns[a.selectedIdx]
-		s.filtered = a.filteredRuns
 	}
 	return s
 }
@@ -305,7 +303,7 @@ func (a *App) headerSpans(s snapshot) (left, right []uw.Span) {
 	}
 
 	ok, failed, running := 0, 0, 0
-	for _, r := range s.filtered {
+	for _, r := range s.runs {
 		switch r.Status {
 		case run.StatusSuccess:
 			ok++

@@ -4,14 +4,12 @@ import (
 	ui "github.com/Owloops/termui/v3"
 )
 
-// SearchBox shows the search text above a note about the result.
+// SearchBox shows the current search text inside a Frame.
 type SearchBox struct {
 	ui.Block
 	Frame     Frame
 	Text      string
 	TextStyle ui.Style
-	Note      string
-	NoteStyle ui.Style
 }
 
 func NewSearchBox() *SearchBox {
@@ -27,7 +25,4 @@ func (sb *SearchBox) Draw(buf *ui.Buffer) {
 	}
 
 	DrawText(buf, sb.Text, sb.TextStyle, inner.Min.X, inner.Min.Y, inner.Max.X)
-	if inner.Dy() > 1 {
-		DrawText(buf, sb.Note, sb.NoteStyle, inner.Min.X, inner.Min.Y+1, inner.Max.X)
-	}
 }

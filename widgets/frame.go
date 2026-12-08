@@ -87,9 +87,3 @@ func DrawText(buf *ui.Buffer, s string, style ui.Style, x, y, maxX int) int {
 	}
 	return x
 }
-
-// DrawTextRight writes s so that it ends at maxX, never starting before minX.
-func DrawTextRight(buf *ui.Buffer, s string, style ui.Style, minX, y, maxX int) {
-	start := max(maxX-rw.StringWidth(s), minX)
-	DrawText(buf, s, style, start, y, maxX)
-}
